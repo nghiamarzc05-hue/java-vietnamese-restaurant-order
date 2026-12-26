@@ -1,23 +1,71 @@
 import java.util.ArrayList;
 
 public class Order implements Discountable {
-    private ArrayList<MenuItem> items;
+    private ArrayList<OrderItem> items;
 
     public Order() {
-        items = new ArrayList<MenuItem>();
+        items = new ArrayList<OrderItem>();
     }
 
     public void addItem(MenuItem item) {
+        addItem(item, 1);
+    }
+
+    public void addItem(MenuItem item, int quantity) {
+        if (quantity <= 0) {
+            System.out.println("数量は1以上にしてください。");
+            return;
+        }
+
         if (item.isAvailable()) {
-            items.add(item);
-            System.out.println(item.getName() + " をついかしました (" + item.getPrice() + "円)");
+            for (int i = 0; i < items.size(); i++) {
+                OrderItem existing = items.get(i);
+                if (existing.getItem().getName().equals(item.getName())) {
+                    existing.addQuantity(quantity);
+                    System.out.println(item.getName() + " を " + quantity + "個追加しました（合計 " + existing.getQuantity() + "個）");
+                    return;
+                }
+            }
+            items.add(new OrderItem(item, quantity));
+            System.out.println(item.getName() + " を " + quantity + "個カートに追加しました（" + item.getPrice() * quantity + "円）");
         } else {
-            System.out.println(item.getName() + " はうりきれです。ついかできません。");
+            System.out.println(item.getName() + " は売り切れです。追加できません。");
         }
     }
 
-    public ArrayList<MenuItem> getItems() {
+    public void removeItem(int index) {
+        if (index >= 0 && index < items.size()) {
+            OrderItem removed = items.remove(index);
+            System.out.println(removed.getItem().getName() + " をカートから削除しました。");
+        }
+    }
+
+    public void updateQuantity(int index, int delta) {
+        if (index >= 0 && index < items.size()) {
+            OrderItem target = items.get(index);
+            int nextQty = target.getQuantity() + delta;
+            if (nextQty <= 0) {
+                items.remove(index);
+            } else {
+                target.addQuantity(delta);
+            }
+        }
+    }
+
+    public void clear() {
+        items.clear();
+    }
+
+    public ArrayList<OrderItem> getItems() {
         return items;
+    }
+
+    public int getSubTotal() {
+        int sum = 0;
+        for (int i = 0; i < items.size(); i++) {
+            sum = sum + items.get(i).getSubtotal();
+        }
+        return sum;
     }
 
     @Override
@@ -30,22 +78,18 @@ public class Order implements Discountable {
     }
 
     public int totalPrice() {
-        int sum = 0;
-        for (int i = 0; i < items.size(); i++) {
-            sum = sum + items.get(i).getPrice();
-        }
+        int sum = getSubTotal();
         int discount = calculateDiscount(sum);
         return sum - discount;
     }
 
     public void printBill() {
-        System.out.println("===== おかいけい =====");
-        int subTotal = 0;
+        System.out.println("===== お会計 =====");
         for (int i = 0; i < items.size(); i++) {
-            MenuItem item = items.get(i);
-            System.out.println((i + 1) + ". " + item.getName() + " : " + item.getPrice() + "円");
-            subTotal = subTotal + item.getPrice();
+            OrderItem oi = items.get(i);
+            System.out.println((i + 1) + ". " + oi.getItem().getName() + " × " + oi.getQuantity() + " : " + oi.getSubtotal() + "円");
         }
+        int subTotal = getSubTotal();
         int discount = calculateDiscount(subTotal);
         System.out.println("----------------------");
         System.out.println("小計: " + subTotal + "円");

@@ -13,9 +13,9 @@ public class Food extends MenuItem {
     @Override
     public void showInfo() {
         if (isAvailable()) {
-            System.out.println("[たべもの / " + category + "] " + getName() + " : " + getPrice() + "円 (あり)");
+            System.out.println("[料理 / " + category + "] " + getName() + " : " + getPrice() + "円 (在庫あり)");
         } else {
-            System.out.println("[たべもの / " + category + "] " + getName() + " : " + getPrice() + "円 (うりきれ)");
+            System.out.println("[料理 / " + category + "] " + getName() + " : " + getPrice() + "円 (売り切れ)");
         }
     }
 }

@@ -13,9 +13,9 @@ public class Drink extends MenuItem {
     @Override
     public void showInfo() {
         if (isAvailable()) {
-            System.out.println("[のみもの / " + size + "サイズ] " + getName() + " : " + getPrice() + "円 (あり)");
+            System.out.println("[飲み物 / " + size + "サイズ] " + getName() + " : " + getPrice() + "円 (在庫あり)");
         } else {
-            System.out.println("[のみもの / " + size + "サイズ] " + getName() + " : " + getPrice() + "円 (うりきれ)");
+            System.out.println("[飲み物 / " + size + "サイズ] " + getName() + " : " + getPrice() + "円 (売り切れ)");
         }
     }
 }

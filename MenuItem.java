@@ -23,9 +23,9 @@ public class MenuItem {
 
     public void showInfo() {
         if (available) {
-            System.out.println(name + " : " + price + "円 (あり)");
+            System.out.println(name + " : " + price + "円 (在庫あり)");
         } else {
-            System.out.println(name + " : " + price + "円 (うりきれ)");
+            System.out.println(name + " : " + price + "円 (売り切れ)");
         }
     }
 }
