@@ -1,30 +1,28 @@
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.UUID;
 
 public class OrderWebServer {
-    private static class SessionData {
+    static class SessionData {
         Order cart = new Order();
-        String flashMessage = null;
-        boolean flashError = false;
-        String confirmedReceiptHtml = null;
+        String message = "";
+        boolean isError = false;
+        String receiptHtml = "";
     }
 
-    private static final HashMap<String, SessionData> SESSIONS = new HashMap<String, SessionData>();
+    static HashMap<String, SessionData> sessions = new HashMap<String, SessionData>();
 
-    private static MenuItem[] createMenu() {
-        return new MenuItem[] {
+    static MenuItem[] createMenu() {
+        MenuItem[] menu = {
             new Food("フォー・ボー", 1200, true, "麺類"),
             new Food("コムタム", 1400, true, "ご飯"),
             new Food("バインミー", 900, true, "パン"),
@@ -32,10 +30,11 @@ public class OrderWebServer {
             new Drink("ベトナムコーヒー", 400, true, "M"),
             new Drink("マンゴーシントー", 500, false, "L")
         };
+        return menu;
     }
 
-    private static SessionData getSession(HttpExchange exchange) {
-        String sessionId = null;
+    static SessionData getSession(HttpExchange exchange) {
+        String sessionId = "";
         List<String> cookies = exchange.getRequestHeaders().get("Cookie");
         if (cookies != null) {
             for (int i = 0; i < cookies.size(); i++) {
@@ -44,65 +43,34 @@ public class OrderWebServer {
                     String part = parts[j].trim();
                     if (part.startsWith("SESSION_ID=")) {
                         sessionId = part.substring("SESSION_ID=".length()).trim();
-                        break;
                     }
                 }
-                if (sessionId != null && sessionId.length() > 0) {
-                    break;
-                }
             }
         }
 
-        boolean isNew = false;
-        if (sessionId == null || sessionId.length() == 0) {
-            sessionId = UUID.randomUUID().toString();
-            isNew = true;
-        }
-
-        SessionData data;
-        synchronized (SESSIONS) {
-            data = SESSIONS.get(sessionId);
-            if (data == null) {
-                if (SESSIONS.size() >= 500) {
-                    SESSIONS.clear();
-                }
-                data = new SessionData();
-                SESSIONS.put(sessionId, data);
-                isNew = true;
+        if (sessionId.length() == 0 || !sessions.containsKey(sessionId)) {
+            if (sessionId.length() == 0) {
+                sessionId = System.currentTimeMillis() + "-" + (int) (Math.random() * 10000);
             }
+            sessions.put(sessionId, new SessionData());
+            exchange.getResponseHeaders().add("Set-Cookie", "SESSION_ID=" + sessionId + "; Path=/");
         }
-
-        if (isNew) {
-            exchange.getResponseHeaders().add("Set-Cookie", "SESSION_ID=" + sessionId + "; Path=/; HttpOnly; SameSite=Lax");
-        }
-        return data;
+        return sessions.get(sessionId);
     }
 
-    private static String escapeHtml(String s) {
-        return s.replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;")
-                .replace("'", "&#39;");
-    }
-
-    private static String readBody(HttpExchange exchange) throws IOException {
-        InputStream in = exchange.getRequestBody();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[1024];
-        int len;
-        while ((len = in.read(buf)) != -1) {
-            out.write(buf, 0, len);
-            if (out.size() > 65536) {
-                break;
-            }
+    static String readBody(HttpExchange exchange) throws IOException {
+        BufferedReader br = new BufferedReader(new InputStreamReader(exchange.getRequestBody(), "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) {
+            sb.append(line);
         }
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        return sb.toString();
     }
 
-    private static HashMap<String, String> parseForm(String body) throws IOException {
+    static HashMap<String, String> parseForm(String body) throws IOException {
         HashMap<String, String> map = new HashMap<String, String>();
-        if (body == null || body.length() == 0) {
+        if (body.length() == 0) {
             return map;
         }
         String[] pairs = body.split("&");
@@ -117,8 +85,8 @@ public class OrderWebServer {
         return map;
     }
 
-    private static void sendResponse(HttpExchange exchange, int status, String contentType, String body) throws IOException {
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+    static void sendResponse(HttpExchange exchange, int status, String contentType, String body) throws IOException {
+        byte[] bytes = body.getBytes("UTF-8");
         exchange.getResponseHeaders().set("Content-Type", contentType);
         exchange.sendResponseHeaders(status, bytes.length);
         OutputStream os = exchange.getResponseBody();
@@ -126,13 +94,13 @@ public class OrderWebServer {
         os.close();
     }
 
-    private static void redirect(HttpExchange exchange, String location) throws IOException {
+    static void redirect(HttpExchange exchange, String location) throws IOException {
         exchange.getResponseHeaders().set("Location", location);
         exchange.sendResponseHeaders(303, -1);
         exchange.close();
     }
 
-    private static String itemTypeLabel(MenuItem item) {
+    static String itemTypeLabel(MenuItem item) {
         if (item instanceof Food) {
             Food f = (Food) item;
             return "料理 / " + f.getCategory();
@@ -144,7 +112,7 @@ public class OrderWebServer {
         return "メニュー";
     }
 
-    private static String buildReceiptHtml(Order order) {
+    static String buildReceiptHtml(Order order) {
         ArrayList<OrderItem> ordered = order.getItems();
         StringBuilder r = new StringBuilder();
         r.append("<div class=\"card receipt-card\"><h2>お会計（注文確定）</h2>");
@@ -154,7 +122,7 @@ public class OrderWebServer {
             OrderItem oi = ordered.get(i);
             r.append("<div class=\"row\"><span>")
              .append(i + 1).append(". ")
-             .append(escapeHtml(oi.getItem().getName()))
+             .append(oi.getItem().getName())
              .append(" × ").append(oi.getQuantity())
              .append("</span><span>").append(oi.getSubtotal()).append("円</span></div>");
         }
@@ -172,33 +140,20 @@ public class OrderWebServer {
         return r.toString();
     }
 
-    private static String renderPage(MenuItem[] menu, SessionData session) {
-        String flashMessage;
-        boolean flashError;
-        String receiptHtml;
-        ArrayList<OrderItem> cartSnapshot = new ArrayList<OrderItem>();
+    static String renderPage(MenuItem[] menu, SessionData session) {
+        String message = session.message;
+        boolean isError = session.isError;
+        session.message = "";
+        session.isError = false;
+
+        ArrayList<OrderItem> cartItems = session.cart.getItems();
         int cartCount = 0;
-        int subTotal;
-        int discount;
-        int total;
-
-        synchronized (session) {
-            flashMessage = session.flashMessage;
-            flashError = session.flashError;
-            session.flashMessage = null;
-            session.flashError = false;
-            receiptHtml = session.confirmedReceiptHtml;
-
-            ArrayList<OrderItem> list = session.cart.getItems();
-            for (int i = 0; i < list.size(); i++) {
-                OrderItem oi = list.get(i);
-                cartSnapshot.add(new OrderItem(oi.getItem(), oi.getQuantity()));
-                cartCount = cartCount + oi.getQuantity();
-            }
-            subTotal = session.cart.getSubTotal();
-            discount = session.cart.calculateDiscount(subTotal);
-            total = session.cart.totalPrice();
+        for (int i = 0; i < cartItems.size(); i++) {
+            cartCount = cartCount + cartItems.get(i).getQuantity();
         }
+        int subTotal = session.cart.getSubTotal();
+        int discount = session.cart.calculateDiscount(subTotal);
+        int total = session.cart.totalPrice();
 
         StringBuilder sb = new StringBuilder();
         sb.append("<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"UTF-8\">");
@@ -254,19 +209,21 @@ public class OrderWebServer {
         sb.append("<h1>ベトナム料理 注文アプリ</h1>");
         sb.append("<p class=\"sub\">Java OOP (MenuItem / Food / Drink / Discountable / OrderItem / Order) — 合計3,000円以上で10%割引</p>");
 
-        if (flashMessage != null) {
-            String cls = flashError ? "flash flash-ng" : "flash flash-ok";
-            sb.append("<div class=\"").append(cls).append("\">").append(escapeHtml(flashMessage)).append("</div>");
+        if (message.length() > 0) {
+            if (isError) {
+                sb.append("<div class=\"flash flash-ng\">").append(message).append("</div>");
+            } else {
+                sb.append("<div class=\"flash flash-ok\">").append(message).append("</div>");
+            }
         }
 
-        // Section 1: Menu
         sb.append("<div class=\"card\"><h2>メニュー</h2>");
         sb.append("<table><thead><tr><th>種類</th><th>商品名</th><th>価格</th><th>状態</th><th>数量・カート</th></tr></thead><tbody>");
         for (int i = 0; i < menu.length; i++) {
             MenuItem item = menu[i];
             sb.append("<tr>");
-            sb.append("<td><span class=\"type\">").append(escapeHtml(itemTypeLabel(item))).append("</span></td>");
-            sb.append("<td><strong>").append(escapeHtml(item.getName())).append("</strong></td>");
+            sb.append("<td><span class=\"type\">").append(itemTypeLabel(item)).append("</span></td>");
+            sb.append("<td><strong>").append(item.getName()).append("</strong></td>");
             sb.append("<td>").append(item.getPrice()).append("円</td>");
             if (item.isAvailable()) {
                 sb.append("<td><span class=\"badge ok\">在庫あり</span></td>");
@@ -290,16 +247,15 @@ public class OrderWebServer {
         }
         sb.append("</tbody></table></div>");
 
-        // Section 2: Cart
         sb.append("<div class=\"card\"><h2>カート <span class=\"count-badge\">").append(cartCount).append("個</span></h2>");
-        if (cartSnapshot.size() == 0) {
+        if (cartItems.size() == 0) {
             sb.append("<p class=\"empty\">カートに商品は入っていません。上のメニューから選び、「カートに追加」を押してください。</p>");
         } else {
             sb.append("<table><thead><tr><th>商品名</th><th>単価</th><th>数量</th><th>小計</th><th></th></tr></thead><tbody>");
-            for (int i = 0; i < cartSnapshot.size(); i++) {
-                OrderItem oi = cartSnapshot.get(i);
+            for (int i = 0; i < cartItems.size(); i++) {
+                OrderItem oi = cartItems.get(i);
                 sb.append("<tr>");
-                sb.append("<td><strong>").append(escapeHtml(oi.getItem().getName())).append("</strong></td>");
+                sb.append("<td><strong>").append(oi.getItem().getName()).append("</strong></td>");
                 sb.append("<td>").append(oi.getItem().getPrice()).append("円</td>");
                 sb.append("<td><div class=\"cart-qty\">");
                 sb.append("<form method=\"POST\" action=\"/cart/update\" style=\"margin:0;\"><input type=\"hidden\" name=\"index\" value=\"").append(i).append("\"><input type=\"hidden\" name=\"delta\" value=\"-1\"><button class=\"qbtn\" type=\"submit\">−</button></form>");
@@ -335,9 +291,8 @@ public class OrderWebServer {
         }
         sb.append("</div>");
 
-        // Section 3: Confirmed Receipt
-        if (receiptHtml != null) {
-            sb.append(receiptHtml);
+        if (session.receiptHtml.length() > 0) {
+            sb.append(session.receiptHtml);
         }
 
         sb.append("</div>");
@@ -348,11 +303,6 @@ public class OrderWebServer {
 
     public static void main(String[] args) throws Exception {
         int port = 8080;
-        String envPort = System.getenv("PORT");
-        if (envPort != null && envPort.trim().length() > 0) {
-            port = Integer.parseInt(envPort.trim());
-        }
-
         final MenuItem[] menu = createMenu();
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
 
@@ -366,41 +316,25 @@ public class OrderWebServer {
         server.createContext("/cart/add", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
-                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    redirect(exchange, "/");
-                    return;
-                }
                 SessionData session = getSession(exchange);
                 HashMap<String, String> form = parseForm(readBody(exchange));
-                try {
-                    int idx = Integer.parseInt(form.get("item"));
-                    int qty = 1;
-                    String qStr = form.get("qty");
-                    if (qStr != null) {
-                        qty = Integer.parseInt(qStr);
-                    }
-                    if (qty < 1) {
-                        qty = 1;
-                    }
-                    if (qty > 10) {
-                        qty = 10;
-                    }
-                    if (idx >= 0 && idx < menu.length) {
-                        MenuItem item = menu[idx];
-                        synchronized (session) {
-                            session.confirmedReceiptHtml = null;
-                            if (item.isAvailable()) {
-                                session.cart.addItem(item, qty);
-                                session.flashMessage = item.getName() + " を " + qty + "個カートに追加しました。";
-                                session.flashError = false;
-                            } else {
-                                session.cart.addItem(item, qty);
-                                session.flashMessage = item.getName() + " は売り切れです。追加できません。";
-                                session.flashError = true;
-                            }
-                        }
-                    }
-                } catch (Exception ignore) {
+                int idx = Integer.parseInt(form.get("item"));
+                int qty = Integer.parseInt(form.get("qty"));
+                if (qty < 1) {
+                    qty = 1;
+                }
+                if (qty > 10) {
+                    qty = 10;
+                }
+                MenuItem item = menu[idx];
+                session.receiptHtml = "";
+                session.cart.addItem(item, qty);
+                if (item.isAvailable()) {
+                    session.message = item.getName() + " を " + qty + "個カートに追加しました。";
+                    session.isError = false;
+                } else {
+                    session.message = item.getName() + " は売り切れです。追加できません。";
+                    session.isError = true;
                 }
                 redirect(exchange, "/");
             }
@@ -409,41 +343,22 @@ public class OrderWebServer {
         server.createContext("/cart/update", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
-                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    redirect(exchange, "/");
-                    return;
-                }
                 SessionData session = getSession(exchange);
                 HashMap<String, String> form = parseForm(readBody(exchange));
-                try {
-                    int idx = Integer.parseInt(form.get("index"));
-                    int delta = Integer.parseInt(form.get("delta"));
-                    if (delta < 0) {
-                        delta = -1;
-                    } else if (delta > 0) {
-                        delta = 1;
+                int idx = Integer.parseInt(form.get("index"));
+                int delta = Integer.parseInt(form.get("delta"));
+                ArrayList<OrderItem> list = session.cart.getItems();
+                if (idx >= 0 && idx < list.size()) {
+                    OrderItem target = list.get(idx);
+                    String name = target.getItem().getName();
+                    int nextQty = target.getQuantity() + delta;
+                    session.cart.updateQuantity(idx, delta);
+                    if (nextQty <= 0) {
+                        session.message = name + " をカートから削除しました。";
+                    } else {
+                        session.message = name + " の数量を " + nextQty + "個 に変更しました。";
                     }
-                    synchronized (session) {
-                        ArrayList<OrderItem> list = session.cart.getItems();
-                        if (delta != 0 && idx >= 0 && idx < list.size()) {
-                            OrderItem target = list.get(idx);
-                            String name = target.getItem().getName();
-                            int nextQty = target.getQuantity() + delta;
-                            if (nextQty > 99) {
-                                session.flashMessage = name + " は99個までです。";
-                                session.flashError = true;
-                            } else {
-                                session.cart.updateQuantity(idx, delta);
-                                if (nextQty <= 0) {
-                                    session.flashMessage = name + " をカートから削除しました。";
-                                } else {
-                                    session.flashMessage = name + " の数量を " + nextQty + "個 に変更しました。";
-                                }
-                                session.flashError = false;
-                            }
-                        }
-                    }
-                } catch (Exception ignore) {
+                    session.isError = false;
                 }
                 redirect(exchange, "/");
             }
@@ -452,24 +367,15 @@ public class OrderWebServer {
         server.createContext("/cart/remove", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
-                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    redirect(exchange, "/");
-                    return;
-                }
                 SessionData session = getSession(exchange);
                 HashMap<String, String> form = parseForm(readBody(exchange));
-                try {
-                    int idx = Integer.parseInt(form.get("index"));
-                    synchronized (session) {
-                        ArrayList<OrderItem> list = session.cart.getItems();
-                        if (idx >= 0 && idx < list.size()) {
-                            String name = list.get(idx).getItem().getName();
-                            session.cart.removeItem(idx);
-                            session.flashMessage = name + " をカートから削除しました。";
-                            session.flashError = false;
-                        }
-                    }
-                } catch (Exception ignore) {
+                int idx = Integer.parseInt(form.get("index"));
+                ArrayList<OrderItem> list = session.cart.getItems();
+                if (idx >= 0 && idx < list.size()) {
+                    String name = list.get(idx).getItem().getName();
+                    session.cart.removeItem(idx);
+                    session.message = name + " をカートから削除しました。";
+                    session.isError = false;
                 }
                 redirect(exchange, "/");
             }
@@ -478,16 +384,10 @@ public class OrderWebServer {
         server.createContext("/cart/clear", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
-                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    redirect(exchange, "/");
-                    return;
-                }
                 SessionData session = getSession(exchange);
-                synchronized (session) {
-                    session.cart.clear();
-                    session.flashMessage = "カートを空にしました。";
-                    session.flashError = false;
-                }
+                session.cart.clear();
+                session.message = "カートを空にしました。";
+                session.isError = false;
                 redirect(exchange, "/");
             }
         });
@@ -495,21 +395,15 @@ public class OrderWebServer {
         server.createContext("/checkout", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
-                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    redirect(exchange, "/");
-                    return;
-                }
                 SessionData session = getSession(exchange);
-                synchronized (session) {
-                    if (session.cart.getItems().size() == 0) {
-                        session.flashMessage = "カートが空です。メニューから選んでください。";
-                        session.flashError = true;
-                    } else {
-                        session.confirmedReceiptHtml = buildReceiptHtml(session.cart);
-                        session.cart.clear();
-                        session.flashMessage = "ご注文を確定しました！ありがとうございます。";
-                        session.flashError = false;
-                    }
+                if (session.cart.getItems().size() == 0) {
+                    session.message = "カートが空です。メニューから選んでください。";
+                    session.isError = true;
+                } else {
+                    session.receiptHtml = buildReceiptHtml(session.cart);
+                    session.cart.clear();
+                    session.message = "ご注文を確定しました！ありがとうございます。";
+                    session.isError = false;
                 }
                 redirect(exchange, "/");
             }
@@ -523,7 +417,6 @@ public class OrderWebServer {
             }
         });
 
-        server.setExecutor(null);
         server.start();
         System.out.println("OrderWebServer started on http://0.0.0.0:" + port);
     }
